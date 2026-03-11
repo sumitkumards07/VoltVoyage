@@ -1,0 +1,24 @@
+{
+  "name": "voltvoyage-backend",
+  "version": "1.0.0",
+  "description": "VoltVoyage EV Charging Navigation Backend",
+  "main": "src/server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "ocpp": "node ocppServer.js",
+    "test": "node --test src/**/*.test.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.99.1",
+    "cors": "^2.8.6",
+    "dotenv": "^16.6.1",
+    "express": "^4.22.1",
+    "uuid": "^13.0.0",
+    "ws": "^8.19.0"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC"
+}

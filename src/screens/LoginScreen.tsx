@@ -1,0 +1,187 @@
+import React, { useState } from 'react';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, KeyboardAvoidingView, Platform, Dimensions } from 'react-native';
+import { insforge } from '../services/insforge';
+import { Colors, BorderRadius, Spacing, Fonts, Shadows } from '../theme';
+
+import { useAuth } from '../context/AuthContext';
+
+const { width } = Dimensions.get('window');
+
+export default function LoginScreen({ navigation }: any) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { refreshSession } = useAuth();
+
+  const handleLogin = async () => {
+    if (!email || !password) {
+      setError('Please enter both email and password.');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    const { error } = await insforge.auth.signInWithPassword({
+      email,
+      password,
+    });
+    if (error) {
+      setError(error.message);
+    } else {
+      await refreshSession();
+    }
+    setLoading(false);
+  };
+
+  return (
+    <KeyboardAvoidingView 
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      <View style={styles.formContainer}>
+        <View style={styles.header}>
+          <Text style={styles.title}>Welcome Back</Text>
+          <Text style={styles.subtitle}>Sign in to your VoltVoyage account</Text>
+        </View>
+
+        {error && (
+          <View style={styles.errorContainer}>
+            <Text style={styles.errorText}>{error}</Text>
+          </View>
+        )}
+
+        <View style={styles.inputGroup}>
+          <Text style={styles.label}>Email</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="Enter your email"
+            value={email}
+            onChangeText={setEmail}
+            keyboardType="email-address"
+            autoCapitalize="none"
+placeholderTextColor={Colors.slate400}
+          />
+        </View>
+
+        <View style={styles.inputGroup}>
+          <Text style={styles.label}>Password</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="Enter your password"
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry
+placeholderTextColor={Colors.slate400}
+          />
+        </View>
+
+        <TouchableOpacity 
+          style={styles.loginButton} 
+          onPress={handleLogin}
+          disabled={loading}
+        >
+          {loading ? (
+            <ActivityIndicator color={Colors.white} />
+          ) : (
+            <Text style={styles.loginButtonText}>Sign In</Text>
+          )}
+        </TouchableOpacity>
+
+        <View style={styles.footer}>
+          <Text style={styles.footerText}>Don't have an account? </Text>
+          <TouchableOpacity onPress={() => navigation.navigate('Signup')}>
+            <Text style={styles.signupLink}>Sign Up</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: Colors.backgroundLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  formContainer: {
+    width: width * 0.85,
+    backgroundColor: Colors.backgroundGrouped,
+    padding: Spacing.xl,
+    borderRadius: BorderRadius.xl,
+    ...Shadows.md,
+    borderWidth: 1,
+    borderColor: Colors.slate100,
+  },
+  header: {
+    marginBottom: Spacing.xxl,
+    alignItems: 'center',
+  },
+  title: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: Colors.slate900,
+    marginBottom: Spacing.xs,
+  },
+  subtitle: {
+    fontSize: 14,
+    color: Colors.slate500,
+  },
+  errorContainer: {
+    backgroundColor: Colors.red500 + '15',
+    padding: Spacing.md,
+    borderRadius: BorderRadius.md,
+    marginBottom: Spacing.lg,
+  },
+  errorText: {
+    color: Colors.red500,
+    fontSize: 14,
+    textAlign: 'center',
+  },
+  inputGroup: {
+    marginBottom: Spacing.lg,
+  },
+  label: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.slate700,
+    marginBottom: Spacing.sm,
+  },
+  input: {
+    borderWidth: 1,
+    borderColor: Colors.slate200,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.md,
+    fontSize: 16,
+    color: Colors.textPrimary,
+    backgroundColor: Colors.backgroundElevated,
+  },
+  loginButton: {
+    backgroundColor: Colors.primary,
+    padding: Spacing.lg,
+    borderRadius: BorderRadius.md,
+    alignItems: 'center',
+    marginTop: Spacing.md,
+    ...Shadows.sm,
+  },
+  loginButtonText: {
+    color: Colors.white,
+    fontWeight: '700',
+    fontSize: 16,
+  },
+  footer: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    marginTop: Spacing.xl,
+  },
+  footerText: {
+    color: Colors.slate500,
+    fontSize: 14,
+  },
+  signupLink: {
+    color: Colors.primary,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+});
