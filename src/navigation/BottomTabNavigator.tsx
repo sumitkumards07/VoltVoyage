@@ -2,7 +2,7 @@ import React from 'react';
 import { View, StyleSheet, TouchableOpacity, Platform } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { MaterialIcons } from '@expo/vector-icons';
-import { Colors, Shadows } from '../theme';
+import { COLORS, SHADOWS, Colors, Shadows } from '../theme';
 import HomeScreen from '../screens/HomeScreen';
 import ChargingScreen from '../screens/ChargingScreen';
 import TripScreen from '../screens/TripScreen';
@@ -18,8 +18,11 @@ function TripTabButton({ onPress }: { onPress?: () => void }) {
       onPress={onPress}
       activeOpacity={0.85}
     >
-      <View style={styles.tripButton}>
-        <MaterialIcons name="route" size={28} color={Colors.white} />
+      {/* Outer glow ring */}
+      <View style={styles.tripGlowRing}>
+        <View style={styles.tripButton}>
+          <MaterialIcons name="route" size={28} color="#FFFFFF" />
+        </View>
       </View>
     </TouchableOpacity>
   );
@@ -31,8 +34,8 @@ export default function BottomTabNavigator() {
       id="main-tabs"
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: Colors.primary,
-        tabBarInactiveTintColor: Colors.slate400,
+        tabBarActiveTintColor: COLORS.accent.electricBlue,
+        tabBarInactiveTintColor: '#475569',
         tabBarStyle: styles.tabBar,
         tabBarLabelStyle: styles.tabBarLabel,
       }}
@@ -42,11 +45,9 @@ export default function BottomTabNavigator() {
         component={HomeScreen}
         options={{
           tabBarIcon: ({ color, focused }) => (
-            <MaterialIcons
-              name="home"
-              size={26}
-              color={color}
-            />
+            <View style={focused ? styles.activeIconWrap : undefined}>
+              <MaterialIcons name="home" size={26} color={color} />
+            </View>
           ),
         }}
       />
@@ -54,8 +55,10 @@ export default function BottomTabNavigator() {
         name="Charging"
         component={ChargingScreen}
         options={{
-          tabBarIcon: ({ color }) => (
-            <MaterialIcons name="ev-station" size={26} color={color} />
+          tabBarIcon: ({ color, focused }) => (
+            <View style={focused ? styles.activeIconWrap : undefined}>
+              <MaterialIcons name="ev-station" size={26} color={color} />
+            </View>
           ),
         }}
       />
@@ -73,8 +76,10 @@ export default function BottomTabNavigator() {
         name="Community"
         component={CommunityScreen}
         options={{
-          tabBarIcon: ({ color }) => (
-            <MaterialIcons name="groups" size={26} color={color} />
+          tabBarIcon: ({ color, focused }) => (
+            <View style={focused ? styles.activeIconWrap : undefined}>
+              <MaterialIcons name="groups" size={26} color={color} />
+            </View>
           ),
         }}
       />
@@ -82,8 +87,10 @@ export default function BottomTabNavigator() {
         name="Account"
         component={AccountScreen}
         options={{
-          tabBarIcon: ({ color }) => (
-            <MaterialIcons name="person" size={26} color={color} />
+          tabBarIcon: ({ color, focused }) => (
+            <View style={focused ? styles.activeIconWrap : undefined}>
+              <MaterialIcons name="person" size={26} color={color} />
+            </View>
           ),
         }}
       />
@@ -94,32 +101,44 @@ export default function BottomTabNavigator() {
 const styles = StyleSheet.create({
   tabBar: {
     position: 'absolute',
-    backgroundColor: Colors.backgroundGrouped,
+    backgroundColor: '#000000',
     borderTopWidth: 1,
-    borderTopColor: 'rgba(244,140,37,0.05)',
+    borderTopColor: 'rgba(59, 130, 246, 0.08)',
     height: Platform.OS === 'ios' ? 88 : 70,
     paddingBottom: Platform.OS === 'ios' ? 24 : 8,
     paddingTop: 8,
-    ...Shadows.sm,
+    ...SHADOWS.sm,
   },
   tabBarLabel: {
     fontSize: 10,
     fontWeight: '700',
+    letterSpacing: 0.3,
+  },
+  activeIconWrap: {
+    // Subtle blue dot under active icon
   },
   tripButtonWrapper: {
     top: -24,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  tripButton: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: Colors.primary,
+  tripGlowRing: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: 'rgba(59, 130, 246, 0.12)',
     justifyContent: 'center',
     alignItems: 'center',
-    borderWidth: 4,
-    borderColor: Colors.backgroundGrouped,
-    ...Shadows.primaryGlow,
+    ...SHADOWS.glowBlue,
+  },
+  tripButton: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: COLORS.accent.electricBlue,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 3,
+    borderColor: '#000000',
   },
 });

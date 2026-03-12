@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "name": "voltvoyage-web",
+  "framework": "create-react-app",
+  "buildCommand": "npx expo export -p web",
+  "outputDirectory": "dist",
+  "routes": [
+    { "handle": "filesystem" },
+    { "src": "/(.*)", "dest": "/index.html" }
+  ]
+}

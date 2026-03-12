@@ -6,16 +6,15 @@ import {
   TouchableOpacity,
   ScrollView,
   Animated,
-  Platform,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { Colors, Shadows, BorderRadius, Spacing } from '../theme';
+import { Colors, Shadows } from '../theme';
 import { useAuth } from '../context/AuthContext';
+import { getChargingSocketCandidates } from '../config/backend';
 
 type UIState = 'pre-charge' | 'connecting' | 'charging' | 'receipt';
-
-const WS_URL = 'ws://localhost:3000';
 
 export default function ChargingSessionScreen({ navigation }: any) {
   const { user } = useAuth();
@@ -31,6 +30,9 @@ export default function ChargingSessionScreen({ navigation }: any) {
   const [receipt, setReceipt] = useState<any>(null);
   
   const wsRef = useRef<WebSocket | null>(null);
+  const uiStateRef = useRef<UIState>('pre-charge');
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const manualCloseRef = useRef(false);
   const powerPulse = useRef(new Animated.Value(1)).current;
 
   // Thruster glow animation while charging
@@ -48,83 +50,191 @@ export default function ChargingSessionScreen({ navigation }: any) {
   }, [uiState]);
 
   useEffect(() => {
+    uiStateRef.current = uiState;
+  }, [uiState]);
+
+  useEffect(() => {
     return () => {
-      if (wsRef.current) wsRef.current.close();
+      manualCloseRef.current = true;
+      if (resetTimerRef.current) {
+        clearTimeout(resetTimerRef.current);
+      }
+      if (wsRef.current) {
+        wsRef.current.close();
+      }
     };
   }, []);
 
-  const startChargingFlow = useCallback(() => {
-    setUiState('connecting');
-    setConnectionStatus('Initiating handshake...');
+  const scheduleReturnToIdle = useCallback((delayMs: number = 2000) => {
+    if (resetTimerRef.current) {
+      clearTimeout(resetTimerRef.current);
+    }
+
+    resetTimerRef.current = setTimeout(() => {
+      setUiState('pre-charge');
+      setConnectionStatus('Ready to connect');
+    }, delayMs);
+  }, []);
+
+  const sendStartRequests = useCallback((ws: WebSocket) => {
+    const payload = {
+      userId: user?.id || 'demo_user',
+      amount: 500,
+      targetSoc: 80,
+    };
+    const paymentId = `pay_razorpay_${Date.now()}`;
+
+    // Support both socket contracts currently present in the repo.
+    ws.send(JSON.stringify({ type: 'START_CHARGE', payload }));
+    ws.send(JSON.stringify({ action: 'RemoteStartTransaction', paymentId, payload }));
+  }, [user?.id]);
+
+  const handleSocketMessage = useCallback((rawData: string) => {
+    let msg: any;
 
     try {
-      const ws = new WebSocket(WS_URL);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        setConnectionStatus('Secure link established.');
-        // Backend handles mock Razorpay silently
-        ws.send(JSON.stringify({
-          type: 'START_CHARGE',
-          payload: {
-            userId: user?.id || 'demo_user',
-            amount: 500, // ₹500 mock charge
-            targetSoc: 80
-          }
-        }));
-      };
-
-      ws.onmessage = (event) => {
-        const msg = JSON.parse(event.data);
-
-        switch (msg.type) {
-          case 'PAYMENT_PENDING':
-            setConnectionStatus('Simulating Razorpay handshake...');
-            break;
-          case 'PAYMENT_SUCCESS':
-            setConnectionStatus('Payment Authorized! Locking connector...');
-            break;
-          case 'CHARGE_STARTED':
-            setUiState('charging');
-            break;
-          case 'METER_VALUES':
-            const { soc, energyDeliveredKwh, powerKw, estimatedTimeRemainingMin } = msg.payload;
-            setSoc(soc);
-            setEnergyKwh(energyDeliveredKwh);
-            setPowerKw(powerKw);
-            setEta(estimatedTimeRemainingMin);
-            break;
-          case 'CHARGE_COMPLETED':
-          case 'CHARGE_STOPPED':
-            setReceipt(msg.payload || { totalEnergyKwh: energyKwh });
-            setUiState('receipt');
-            if (wsRef.current) wsRef.current.close();
-            break;
-          case 'ERROR':
-            Alert.alert('Error', msg.message);
-            setUiState('pre-charge');
-            break;
-        }
-      };
-
-      ws.onerror = (e) => {
-        console.error('WS Error:', e);
-        setConnectionStatus('Connection failed. Backend running?');
-        setTimeout(() => setUiState('pre-charge'), 3000);
-      };
-
-      ws.onclose = () => {
-        if (uiState !== 'receipt') setConnectionStatus('Disconnected');
-      };
-    } catch (e) {
-      setConnectionStatus('WebSocket error');
-      setUiState('pre-charge');
+      msg = JSON.parse(rawData);
+    } catch (error) {
+      console.warn('Ignoring non-JSON charging message', error);
+      return;
     }
-  }, [user]);
+
+    switch (msg.type) {
+      case 'StartTransactionResponse':
+        if (msg.payload?.status === 'Accepted') {
+          setConnectionStatus('Payment authorized. Locking connector...');
+          setTimeout(() => setUiState('charging'), 1000);
+        } else {
+          Alert.alert('Charge Failed', msg.payload?.reason || 'Unknown error');
+          setUiState('pre-charge');
+        }
+        break;
+      case 'StatusNotification':
+        setConnectionStatus(`Station: ${msg.payload?.status || 'Online'}`);
+        break;
+      case 'PAYMENT_PENDING':
+        setConnectionStatus('Simulating Razorpay handshake...');
+        break;
+      case 'PAYMENT_SUCCESS':
+        setConnectionStatus('Payment authorized. Locking connector...');
+        break;
+      case 'CHARGE_STARTED':
+        setUiState('charging');
+        break;
+      case 'MeterValues':
+        if (msg.payload?.values) {
+          const { soc, energy_delivered_kwh, current_power_kw } = msg.payload.values;
+          setSoc(soc || 0);
+          setEnergyKwh(energy_delivered_kwh || 0);
+          setPowerKw(current_power_kw || 0);
+          setEta(msg.payload.eta_minutes || 0);
+        }
+        break;
+      case 'METER_VALUES':
+        if (msg.payload) {
+          setSoc(msg.payload.soc || 0);
+          setEnergyKwh(msg.payload.energyDeliveredKwh || 0);
+          setPowerKw(msg.payload.powerKw || 0);
+          setEta(msg.payload.estimatedTimeRemainingMin || 0);
+        }
+        break;
+      case 'TransactionSummary':
+      case 'CHARGE_COMPLETED':
+      case 'CHARGE_STOPPED':
+        setReceipt(msg.payload || { totalEnergyKwh: energyKwh });
+        setUiState('receipt');
+        if (wsRef.current) {
+          wsRef.current.close();
+          wsRef.current = null;
+        }
+        break;
+      case 'ERROR':
+        Alert.alert('Error', msg.message || 'Charging session failed');
+        setUiState('pre-charge');
+        break;
+      default:
+        break;
+    }
+  }, [energyKwh]);
+
+  const startChargingFlow = useCallback(() => {
+    setUiState('connecting');
+    setReceipt(null);
+    manualCloseRef.current = false;
+
+    if (resetTimerRef.current) {
+      clearTimeout(resetTimerRef.current);
+    }
+
+    if (wsRef.current) {
+      wsRef.current.close();
+      wsRef.current = null;
+    }
+
+    const socketCandidates = getChargingSocketCandidates();
+
+    const connectToCandidate = (index: number) => {
+      const nextUrl = socketCandidates[index];
+
+      if (!nextUrl) {
+        setConnectionStatus('Charging backend unavailable. Set EXPO_PUBLIC_CHARGING_WS_URL or EXPO_PUBLIC_API_BASE_URL.');
+        scheduleReturnToIdle(3000);
+        return;
+      }
+
+      const shortUrl = nextUrl.replace(/^wss?:\/\//, '');
+      setConnectionStatus(
+        index === 0 ? `Connecting to ${shortUrl}...` : `Retrying with ${shortUrl}...`
+      );
+
+      try {
+        const ws = new WebSocket(nextUrl);
+        wsRef.current = ws;
+        let opened = false;
+
+        ws.onopen = () => {
+          opened = true;
+          setConnectionStatus('Secure link established.');
+          sendStartRequests(ws);
+        };
+
+        ws.onmessage = (event) => {
+          if (typeof event.data === 'string') {
+            handleSocketMessage(event.data);
+          }
+        };
+
+        ws.onerror = (error) => {
+          console.error(`Charging socket error on ${nextUrl}`, error);
+        };
+
+        ws.onclose = () => {
+          if (!opened && !manualCloseRef.current) {
+            connectToCandidate(index + 1);
+            return;
+          }
+
+          if (!manualCloseRef.current && uiStateRef.current !== 'receipt') {
+            setConnectionStatus('Disconnected');
+
+            if (uiStateRef.current !== 'charging') {
+              scheduleReturnToIdle();
+            }
+          }
+        };
+      } catch (error) {
+        console.error(`Charging socket setup failed for ${nextUrl}`, error);
+        connectToCandidate(index + 1);
+      }
+    };
+
+    connectToCandidate(0);
+  }, [handleSocketMessage, scheduleReturnToIdle, sendStartRequests]);
 
   const stopCharging = useCallback(() => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'STOP_CHARGE' }));
+      wsRef.current.send(JSON.stringify({ action: 'RemoteStopTransaction' }));
     }
   }, []);
 
@@ -139,6 +249,7 @@ export default function ChargingSessionScreen({ navigation }: any) {
     <View style={styles.container}>
       <View style={styles.header}>
         <TouchableOpacity style={styles.headerBack} onPress={() => {
+          manualCloseRef.current = true;
           if (wsRef.current) wsRef.current.close();
           navigation.goBack();
         }}>
@@ -242,20 +353,28 @@ export default function ChargingSessionScreen({ navigation }: any) {
             <View style={styles.receiptBox}>
               <View style={styles.receiptRow}>
                 <Text style={styles.rLabel}>Total Energy Added</Text>
-                <Text style={styles.rValue}>{receipt?.totalEnergyKwh || energyKwh} kWh</Text>
+                <Text style={styles.rValue}>
+                  {receipt?.energySummary?.total_energy_kwh || receipt?.totalEnergyKwh || energyKwh} kWh
+                </Text>
               </View>
               <View style={styles.receiptRow}>
                 <Text style={styles.rLabel}>Cost (₹15/kWh)</Text>
-                <Text style={styles.rValue}>₹{((receipt?.totalEnergyKwh || energyKwh) * 15).toFixed(2)}</Text>
+                <Text style={styles.rValue}>
+                  ₹{(receipt?.billing?.energy_cost || (receipt?.totalEnergyKwh || energyKwh) * 15).toFixed(2)}
+                </Text>
               </View>
               <View style={styles.receiptRow}>
                 <Text style={styles.rLabel}>GST (18%)</Text>
-                <Text style={styles.rValue}>₹{(((receipt?.totalEnergyKwh || energyKwh) * 15) * 0.18).toFixed(2)}</Text>
+                <Text style={styles.rValue}>
+                  ₹{(receipt?.billing?.gst || ((receipt?.totalEnergyKwh || energyKwh) * 15) * 0.18).toFixed(2)}
+                </Text>
               </View>
               <View style={styles.receiptDivider} />
               <View style={styles.receiptRow}>
                 <Text style={styles.rLabelBold}>Paid via Razorpay</Text>
-                <Text style={styles.rValueBold}>₹{(((receipt?.totalEnergyKwh || energyKwh) * 15) * 1.18).toFixed(2)}</Text>
+                <Text style={styles.rValueBold}>
+                  ₹{(receipt?.billing?.grand_total || ((receipt?.totalEnergyKwh || energyKwh) * 15) * 1.18).toFixed(2)}
+                </Text>
               </View>
             </View>
 

@@ -16,7 +16,7 @@ app.use(express.json());
 
 // ── Routing ──
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', message: 'VoltVoyage Backend is running' });
+  res.json({ status: 'ok', message: 'ElectroGo Backend is running' });
 });
 
 // Mock user routes
@@ -37,6 +37,6 @@ initWebSocketServer(server);
 // ── Start Server ──
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => {
-  console.log(`🚀 VoltVoyage Backend running on port ${PORT}`);
-  console.log(`🔌 Charging WebSocket service listening on ws://localhost:${PORT}`);
+  console.log(`🚀 ElectroGo Backend running on port ${PORT}`);
+  console.log(`🔌 Charging WebSocket service listening on port ${PORT}`);
 });

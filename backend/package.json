@@ -1,13 +1,13 @@
 {
-  "name": "voltvoyage-backend",
+  "name": "electrogo-backend",
   "version": "1.0.0",
-  "description": "VoltVoyage EV Charging Navigation Backend",
+  "description": "ElectroGo EV Charging Navigation Backend",
   "main": "src/server.js",
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "ocpp": "node ocppServer.js",
+    "ocpp": "node ocppServer.cjs",
     "test": "node --test src/**/*.test.js"
   },
   "dependencies": {

@@ -1,25 +1,33 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, KeyboardAvoidingView, Platform, Dimensions } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, KeyboardAvoidingView, Platform, Dimensions, Image } from 'react-native';
+import * as Linking from 'expo-linking';
 import { insforge } from '../services/insforge';
 import { Colors, BorderRadius, Spacing, Shadows } from '../theme';
+import { useAuth } from '../context/AuthContext';
 
 const { width } = Dimensions.get('window');
 
 export default function SignupScreen({ navigation }: any) {
+  const { refreshSession } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [username, setUsername] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleSignup = async () => {
-    if (!email || !password || !name) {
+    if (!email || !password || !name || !username) {
       setError('Please fill all fields.');
+      return;
+    }
+    if (username.length < 3) {
+      setError('Username must be at least 3 characters.');
       return;
     }
     setLoading(true);
     setError(null);
-    const { error } = await insforge.auth.signUp({
+    const { data, error } = await insforge.auth.signUp({
       email,
       password,
       name,
@@ -27,10 +35,29 @@ export default function SignupScreen({ navigation }: any) {
     if (error) {
       setError(error.message);
     } else {
-      // Assuming auto-login or redirect back to login
+      // Save username to profile
+      if (data?.user?.id) {
+        await insforge.auth.setProfile({ username });
+      }
+      await refreshSession();
       navigation.navigate('Login');
     }
     setLoading(false);
+  };
+
+  const handleGoogleSignup = async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const { error } = await insforge.auth.signInWithOAuth({
+        provider: 'google',
+        redirectTo: Linking.createURL('/'),
+      });
+      if (error) throw error;
+    } catch (e: any) {
+      setError(e.message || 'Failed to initialize Google signup');
+      setLoading(false);
+    }
   };
 
   return (
@@ -40,8 +67,13 @@ export default function SignupScreen({ navigation }: any) {
     >
       <View style={styles.formContainer}>
         <View style={styles.header}>
-          <Text style={styles.title}>Create Account</Text>
-          <Text style={styles.subtitle}>Join VoltVoyage today</Text>
+          <Image 
+            source={require('../../assets/icon.png')} 
+            style={styles.logo} 
+            resizeMode="contain" 
+          />
+          <Text style={styles.title}>Create your account</Text>
+          <Text style={styles.subtitle}>Welcome to ElectroGo</Text>
         </View>
 
         {error && (
@@ -50,27 +82,54 @@ export default function SignupScreen({ navigation }: any) {
           </View>
         )}
 
+        {/* OAuth Provider Button */}
+        <TouchableOpacity 
+          style={styles.oauthButton} 
+          onPress={handleGoogleSignup}
+          disabled={loading}
+        >
+          <Text style={styles.oauthIcon}>G</Text>
+          <Text style={styles.oauthButtonText}>Continue with Google</Text>
+        </TouchableOpacity>
+
+        <View style={styles.dividerContainer}>
+          <View style={styles.dividerLine} />
+          <Text style={styles.dividerText}>or</Text>
+          <View style={styles.dividerLine} />
+        </View>
+
         <View style={styles.inputGroup}>
-          <Text style={styles.label}>Full Name</Text>
+          <Text style={styles.label}>Full name</Text>
           <TextInput
             style={styles.input}
-            placeholder="Enter your name"
             value={name}
             onChangeText={setName}
-placeholderTextColor={Colors.slate400}
+            placeholder="John Doe"
+            placeholderTextColor={Colors.slate500}
           />
         </View>
 
         <View style={styles.inputGroup}>
-          <Text style={styles.label}>Email</Text>
+          <Text style={styles.label}>Username</Text>
           <TextInput
             style={styles.input}
-            placeholder="Enter your email"
+            value={username}
+            onChangeText={(text) => setUsername(text.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
+            placeholder="eco_rider"
+            autoCapitalize="none"
+            placeholderTextColor={Colors.slate500}
+          />
+        </View>
+
+        <View style={styles.inputGroup}>
+          <Text style={styles.label}>Email address</Text>
+          <TextInput
+            style={styles.input}
             value={email}
             onChangeText={setEmail}
             keyboardType="email-address"
             autoCapitalize="none"
-placeholderTextColor={Colors.slate400}
+            placeholderTextColor={Colors.slate500}
           />
         </View>
 
@@ -78,11 +137,10 @@ placeholderTextColor={Colors.slate400}
           <Text style={styles.label}>Password</Text>
           <TextInput
             style={styles.input}
-            placeholder="Create a password"
             value={password}
             onChangeText={setPassword}
             secureTextEntry
-placeholderTextColor={Colors.slate400}
+            placeholderTextColor={Colors.slate500}
           />
         </View>
 
@@ -94,14 +152,14 @@ placeholderTextColor={Colors.slate400}
           {loading ? (
             <ActivityIndicator color={Colors.white} />
           ) : (
-            <Text style={styles.signupButtonText}>Sign Up</Text>
+            <Text style={styles.signupButtonText}>Continue</Text>
           )}
         </TouchableOpacity>
 
         <View style={styles.footer}>
           <Text style={styles.footerText}>Already have an account? </Text>
           <TouchableOpacity onPress={() => navigation.navigate('Login')}>
-            <Text style={styles.loginLink}>Sign In</Text>
+            <Text style={styles.loginLink}>Sign in</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -112,74 +170,122 @@ placeholderTextColor={Colors.slate400}
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.backgroundLight,
+    backgroundColor: '#090A0C', // Titanium Dark
     justifyContent: 'center',
     alignItems: 'center',
   },
   formContainer: {
-    width: width * 0.85,
-    backgroundColor: Colors.backgroundGrouped,
+    width: width * 0.9,
+    maxWidth: 400,
+    backgroundColor: '#121418', // Card background
     padding: Spacing.xl,
-    borderRadius: BorderRadius.xl,
-    ...Shadows.md,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: Colors.slate100,
+    borderColor: '#272B36',
+    ...Shadows.md,
+  },
+  logo: {
+    width: 80,
+    height: 80,
+    marginBottom: Spacing.md,
   },
   header: {
-    marginBottom: Spacing.xxl,
+    marginBottom: Spacing.xl,
     alignItems: 'center',
   },
   title: {
-    fontSize: 24,
+    fontSize: 22,
     fontWeight: '700',
-    color: Colors.slate900,
-    marginBottom: Spacing.xs,
+    color: Colors.white,
+    marginBottom: 8,
   },
   subtitle: {
     fontSize: 14,
-    color: Colors.slate500,
+    color: Colors.slate400,
   },
   errorContainer: {
-    backgroundColor: Colors.red500 + '15',
+    backgroundColor: 'rgba(239, 68, 68, 0.1)',
     padding: Spacing.md,
-    borderRadius: BorderRadius.md,
+    borderRadius: 8,
     marginBottom: Spacing.lg,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.2)',
   },
   errorText: {
     color: Colors.red500,
-    fontSize: 14,
+    fontSize: 13,
     textAlign: 'center',
+    fontWeight: '500',
+  },
+  oauthButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#1A1D24', // Lighter surface
+    borderWidth: 1,
+    borderColor: '#272B36',
+    padding: 14,
+    borderRadius: 8,
+    marginBottom: Spacing.lg,
+  },
+  oauthIcon: {
+    color: Colors.white,
+    fontSize: 18,
+    fontWeight: '900',
+    marginRight: 12,
+  },
+  oauthButtonText: {
+    color: Colors.white,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  dividerContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: Spacing.lg,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: '#272B36',
+  },
+  dividerText: {
+    color: Colors.slate500,
+    fontSize: 13,
+    paddingHorizontal: 16,
+    textTransform: 'uppercase',
+    fontWeight: '600',
+    letterSpacing: 1,
   },
   inputGroup: {
     marginBottom: Spacing.lg,
   },
   label: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
-    color: Colors.slate700,
+    color: Colors.slate400,
     marginBottom: Spacing.sm,
   },
   input: {
     borderWidth: 1,
-    borderColor: Colors.slate200,
-    padding: Spacing.md,
-    borderRadius: BorderRadius.md,
-    fontSize: 16,
-    color: Colors.textPrimary,
-    backgroundColor: Colors.backgroundElevated,
+    borderColor: '#272B36',
+    padding: 14,
+    borderRadius: 8,
+    fontSize: 15,
+    color: Colors.white,
+    backgroundColor: '#090A0C', // Deep black input
   },
   signupButton: {
-    backgroundColor: Colors.primary,
-    padding: Spacing.lg,
-    borderRadius: BorderRadius.md,
+    backgroundColor: Colors.white,
+    padding: 14,
+    borderRadius: 8,
     alignItems: 'center',
-    marginTop: Spacing.md,
-    ...Shadows.sm,
+    marginTop: Spacing.xs,
   },
   signupButtonText: {
-    color: Colors.white,
+    color: '#090A0C',
     fontWeight: '700',
-    fontSize: 16,
+    fontSize: 15,
   },
   footer: {
     flexDirection: 'row',
@@ -191,8 +297,8 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   loginLink: {
-    color: Colors.primary,
+    color: Colors.white,
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '600',
   },
 });

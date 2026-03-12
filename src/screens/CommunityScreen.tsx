@@ -1,12 +1,14 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
-  Image,
   TouchableOpacity,
 } from 'react-native';
+import { FlashList } from '@shopify/flash-list';
+import { Image as ExpoImage } from 'expo-image';
+import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Colors, Shadows, BorderRadius, Spacing } from '../theme';
 import { useNavigation } from '@react-navigation/native';
@@ -127,6 +129,103 @@ const PODIUM_COLORS: Record<number, { bg: string; border: string; medal: string 
   3: { bg: 'rgba(205, 127, 50, 0.10)', border: 'rgba(205, 127, 50, 0.30)', medal: '#CD7F32' },
 };
 
+// ── Animated PostCard (extracted for FlashList + Reanimated) ──
+const AnimatedTouchable = Animated.createAnimatedComponent(TouchableOpacity);
+
+function PostCard({ post, navigation }: { post: typeof POSTS[0]; navigation: any }) {
+  const [liked, setLiked] = React.useState(post.liked);
+  const [likeCount, setLikeCount] = React.useState(post.likes);
+  const likeScale = useSharedValue(1);
+
+  const likeAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: likeScale.value }],
+  }));
+
+  const handleLikePress = () => {
+    const newLiked = !liked;
+    setLiked(newLiked);
+    setLikeCount(prev => newLiked ? prev + 1 : prev - 1);
+    
+    likeScale.value = withSpring(1.35, { damping: 4, stiffness: 300 }, () => {
+      likeScale.value = withSpring(1);
+    });
+  };
+
+  const handleRouteHere = () => {
+    if (post.station_id) {
+      navigation.navigate('Trip', { 
+        destination: post.tag === '⚠️ Broken Charger' ? 'Alternative Charger' : 'Supercharger',
+        autoPlan: true 
+      });
+    }
+  };
+
+  return (
+    <View style={styles.postCard}>
+      {/* Post Header */}
+      <View style={styles.postHeader}>
+        <View style={styles.postAuthorRow}>
+          <ExpoImage source={{ uri: post.avatar }} style={styles.postAvatar} contentFit="cover" transition={200} />
+          <View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={styles.postAuthor}>{post.author}</Text>
+              <View style={styles.postCarTag}>
+                <Text style={styles.postCarTagText}>{post.carModel}</Text>
+              </View>
+            </View>
+            <Text style={styles.postMeta}>
+              {post.time} • <Text style={styles.postTag}>{post.tag}</Text>
+            </Text>
+          </View>
+        </View>
+        <TouchableOpacity onPress={() => alert('Post options')}>
+          <MaterialIcons name="more-horiz" size={24} color={Colors.slate400} />
+        </TouchableOpacity>
+      </View>
+
+      {/* Text */}
+      <Text style={styles.postText}>{post.text}</Text>
+
+      {/* Route Here */}
+      {post.station_id && (
+        <TouchableOpacity 
+          style={styles.routeHerePill} 
+          activeOpacity={0.8}
+          onPress={handleRouteHere}
+        >
+          <MaterialIcons name="navigation" size={14} color={Colors.white} />
+          <Text style={styles.routeHereText}>📍 Route Here</Text>
+        </TouchableOpacity>
+      )}
+
+      {/* Image (expo-image with caching) */}
+      {post.image && (
+        <ExpoImage source={{ uri: post.image }} style={styles.postImage} contentFit="cover" transition={300} />
+      )}
+
+      {/* Actions with Reanimated Like */}
+      <View style={styles.postActions}>
+        <View style={styles.postActionsLeft}>
+          <AnimatedTouchable style={[styles.actionBtn, likeAnimStyle]} onPress={handleLikePress} activeOpacity={0.7}>
+            <MaterialIcons name="favorite" size={20} color={liked ? '#FF453A' : Colors.slate500} />
+            <Text style={[styles.actionCount, liked && { color: '#FF453A' }]}>{likeCount}</Text>
+          </AnimatedTouchable>
+          <TouchableOpacity style={styles.actionBtn} onPress={() => alert('Opening comments...')}>
+            <MaterialIcons name="chat-bubble-outline" size={20} color={Colors.slate500} />
+            <Text style={styles.actionCount}>{post.comments}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.actionBtn} onPress={() => alert('Sharing post...')}>
+            <MaterialIcons name="share" size={20} color={Colors.slate500} />
+          </TouchableOpacity>
+        </View>
+        <TouchableOpacity onPress={() => alert('Post bookmarked!')}>
+          <MaterialIcons name="bookmark-border" size={22} color={Colors.slate500} />
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
 export default function CommunityScreen() {
   const [activeCategory, setActiveCategory] = React.useState('Leaderboard');
   const navigation = useNavigation<any>();
@@ -181,9 +280,11 @@ export default function CommunityScreen() {
         </View>
 
         <View style={styles.playerInfoCol}>
-          <Image
+          <ExpoImage
             source={{ uri: `https://api.dicebear.com/7.x/avataaars/png?seed=${item.username}&backgroundColor=b6e3f4` }}
             style={[styles.playerAvatar, isTop3 && { borderWidth: 2, borderColor: podium.medal }]}
+            contentFit="cover"
+            transition={200}
           />
           <View style={{ flex: 1 }}>
             <Text style={[styles.nameText, isTop3 && { fontWeight: '800' }]}>{item.username}</Text>
@@ -248,79 +349,32 @@ export default function CommunityScreen() {
               style={styles.alertsRow}
               contentContainerStyle={styles.alertsContent}
             >
-              {LIVE_ALERTS.map((alert) => (
-                <TouchableOpacity key={alert.id} style={styles.alertItem}>
-                  <View style={[styles.alertRing, { borderColor: ALERT_RING_COLORS[alert.type] || Colors.slate600 }]}>
-                    <Image source={{ uri: alert.image }} style={styles.alertAvatar} />
+              {LIVE_ALERTS.map((alertItem) => (
+                <TouchableOpacity 
+                  key={alertItem.id} 
+                  style={styles.alertItem}
+                  onPress={() => alert(`Showing alert details for ${alertItem.name}`)}
+                >
+                  <View style={[styles.alertRing, { borderColor: ALERT_RING_COLORS[alertItem.type] || Colors.slate600 }]}>
+                    <ExpoImage source={{ uri: alertItem.image }} style={styles.alertAvatar} contentFit="cover" transition={200} />
                   </View>
-                  <Text style={styles.alertName} numberOfLines={1}>{alert.name}</Text>
-                  <Text style={[styles.alertLabel, { color: ALERT_RING_COLORS[alert.type] || Colors.slate500 }]}>{alert.label}</Text>
+                  <Text style={styles.alertName} numberOfLines={1}>{alertItem.name}</Text>
+                  <Text style={[styles.alertLabel, { color: ALERT_RING_COLORS[alertItem.type] || Colors.slate500 }]}>{alertItem.label}</Text>
                 </TouchableOpacity>
               ))}
             </ScrollView>
 
-            {/* ── Posts ── */}
-            <View style={styles.feed}>
-              {POSTS.map((post) => (
-                <View key={post.id} style={styles.postCard}>
-                  {/* Post Header */}
-                  <View style={styles.postHeader}>
-                    <View style={styles.postAuthorRow}>
-                      <Image source={{ uri: post.avatar }} style={styles.postAvatar} />
-                      <View>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <Text style={styles.postAuthor}>{post.author}</Text>
-                          <View style={styles.postCarTag}>
-                            <Text style={styles.postCarTagText}>{post.carModel}</Text>
-                          </View>
-                        </View>
-                        <Text style={styles.postMeta}>
-                          {post.time} • <Text style={styles.postTag}>{post.tag}</Text>
-                        </Text>
-                      </View>
-                    </View>
-                    <TouchableOpacity>
-                      <MaterialIcons name="more-horiz" size={24} color={Colors.slate400} />
-                    </TouchableOpacity>
-                  </View>
-
-                  {/* Text (WCAG-compliant bright text) */}
-                  <Text style={styles.postText}>{post.text}</Text>
-
-                  {/* Route Here Utility Pill (only if station_id exists) */}
-                  {post.station_id && (
-                    <TouchableOpacity style={styles.routeHerePill} activeOpacity={0.8}>
-                      <MaterialIcons name="navigation" size={14} color={Colors.white} />
-                      <Text style={styles.routeHereText}>📍 Route Here</Text>
-                    </TouchableOpacity>
-                  )}
-
-                  {/* Image */}
-                  {post.image && (
-                    <Image source={{ uri: post.image }} style={styles.postImage} resizeMode="cover" />
-                  )}
-
-                  {/* Actions */}
-                  <View style={styles.postActions}>
-                    <View style={styles.postActionsLeft}>
-                      <TouchableOpacity style={styles.actionBtn}>
-                        <MaterialIcons name="favorite" size={20} color={post.liked ? '#FF453A' : Colors.slate500} />
-                        <Text style={[styles.actionCount, post.liked && { color: '#FF453A' }]}>{post.likes}</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity style={styles.actionBtn}>
-                        <MaterialIcons name="chat-bubble-outline" size={20} color={Colors.slate500} />
-                        <Text style={styles.actionCount}>{post.comments}</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity style={styles.actionBtn}>
-                        <MaterialIcons name="share" size={20} color={Colors.slate500} />
-                      </TouchableOpacity>
-                    </View>
-                    <TouchableOpacity>
-                      <MaterialIcons name="bookmark-border" size={22} color={Colors.slate500} />
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              ))}
+            {/* ── Posts (FlashList) ── */}
+            <View style={[styles.feed, { minHeight: 600 }]}>
+              <FlashList
+                data={POSTS}
+                keyExtractor={(item) => item.id}
+                estimatedItemSize={350}
+                scrollEnabled={false}
+                renderItem={({ item: post }) => (
+                  <PostCard post={post} navigation={navigation} />
+                )}
+              />
             </View>
           </>
         ) : activeCategory === 'Leaderboard' ? (
@@ -337,8 +391,14 @@ export default function CommunityScreen() {
               </View>
             </View>
 
-            <View style={styles.leaderboardListWrapper}>
-              {MOCK_LEADERBOARD.map(renderLeaderboardItem)}
+            <View style={[styles.leaderboardListWrapper, { minHeight: 600 }]}>
+              <FlashList
+                data={MOCK_LEADERBOARD}
+                keyExtractor={(item) => item.user_id}
+                estimatedItemSize={72}
+                scrollEnabled={false}
+                renderItem={({ item }) => renderLeaderboardItem(item)}
+              />
             </View>
 
             {/* Sticky "You" Footer */}
@@ -350,7 +410,7 @@ export default function CommunityScreen() {
                 <Text style={[styles.rankText, { color: Colors.primary, fontWeight: '800' }]}>#{CURRENT_USER_RANK.global_rank}</Text>
               </View>
               <View style={styles.playerInfoCol}>
-                <Image source={{ uri: CURRENT_USER_RANK.avatar }} style={[styles.playerAvatar, { borderWidth: 2, borderColor: Colors.primary }]} />
+              <ExpoImage source={{ uri: CURRENT_USER_RANK.avatar }} style={[styles.playerAvatar, { borderWidth: 2, borderColor: Colors.primary }]} contentFit="cover" transition={200} />
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.nameText, { fontWeight: '700', color: Colors.white }]}>{CURRENT_USER_RANK.username}</Text>
                   <View style={styles.carTagRow}>
@@ -409,8 +469,18 @@ export default function CommunityScreen() {
               <View style={styles.chartHeader}>
                 <Text style={styles.chartTitle}>Efficiency Trend</Text>
                 <View style={styles.chartToggle}>
-                  <Text style={styles.chartToggleTextActive}>Week</Text>
-                  <Text style={styles.chartToggleText}>Month</Text>
+                  <TouchableOpacity 
+                    onPress={() => alert('Switching to Weekly view')}
+                    style={[styles.chartToggleItem, { backgroundColor: Colors.primary, borderRadius: 6, paddingHorizontal: 8 }]}
+                  >
+                    <Text style={styles.chartToggleTextActive}>Week</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity 
+                    onPress={() => alert('Switching to Monthly view')}
+                    style={styles.chartToggleItem}
+                  >
+                    <Text style={[styles.chartToggleText, { paddingHorizontal: 8 }]}>Month</Text>
+                  </TouchableOpacity>
                 </View>
               </View>
               {/* Insight text */}
@@ -588,7 +658,11 @@ export default function CommunityScreen() {
 
       {/* ── Floating Action Button (Feed only) ── */}
       {activeCategory === 'Feed' && (
-        <TouchableOpacity style={styles.fab} activeOpacity={0.85}>
+        <TouchableOpacity 
+          style={styles.fab} 
+          activeOpacity={0.85}
+          onPress={() => alert('Opening new post composer...')}
+        >
           <MaterialIcons name="edit" size={24} color={Colors.white} />
         </TouchableOpacity>
       )}
@@ -1300,6 +1374,11 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.black,
     borderRadius: 8,
     padding: 4,
+  },
+  chartToggleItem: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   chartToggleTextActive: {
     backgroundColor: '#2a2a3e',

@@ -1,6 +1,5 @@
-// API service for communicating with the VoltVoyage backend
-
-const API_BASE_URL = 'http://localhost:3001/api';
+// API service for communicating with the ElectroGo backend
+import { getApiBaseUrl } from '../config/backend';
 
 export interface Charger {
   id: string;
@@ -54,10 +53,10 @@ export interface RouteResponse {
 }
 
 class ApiService {
-  private baseUrl: string;
+  private baseUrl: string | null;
 
   constructor() {
-    this.baseUrl = API_BASE_URL;
+    this.baseUrl = getApiBaseUrl();
   }
 
   async getChargers(lat: number, lng: number, radiusKm: number = 50): Promise<Charger[]> {
@@ -128,6 +127,10 @@ class ApiService {
   }
 
   async getTelemetry(): Promise<TelemetryData> {
+    if (!this.baseUrl) {
+      return MOCK_TELEMETRY;
+    }
+
     try {
       const res = await fetch(`${this.baseUrl}/telemetry`);
       if (!res.ok) throw new Error('Failed to fetch telemetry');

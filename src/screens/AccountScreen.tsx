@@ -9,18 +9,22 @@ import {
   Modal,
   ActivityIndicator,
   Switch,
+  Platform,
 } from 'react-native';
+import * as Linking from 'expo-linking';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Colors, Shadows, BorderRadius, Spacing } from '../theme';
 import { useAuth } from '../context/AuthContext';
 import { insforge } from '../services/insforge';
+import { usePreferenceStore } from '../store/preferenceStore';
 
 export default function AccountScreen() {
-  const { user, refreshSession } = useAuth();
+  const { user, profile: authProfile, refreshSession } = useAuth();
 
   const [profileData, setProfileData] = useState<any>(null);
   const [vehicles, setVehicles] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [isAdding, setIsAdding] = useState(false);
 
   // Modal states
   const [activeModal, setActiveModal] = useState<string | null>(null);
@@ -29,6 +33,23 @@ export default function AccountScreen() {
   const [pushEnabled, setPushEnabled] = useState(true);
   const [smsEnabled, setSmsEnabled] = useState(false);
   const [biometrics, setBiometrics] = useState(true);
+  const [shareDataEnabled, setShareDataEnabled] = useState(true);
+
+  // Preference Store integration
+  const {
+    prioritizeHighSpeed,
+    setPrioritizeHighSpeed,
+    avoidBusyHubs,
+    setAvoidBusyHubs,
+    stationSocBoundary,
+    setStationSocBoundary,
+    destinationSocBoundary,
+    setDestinationSocBoundary,
+    preferredNetworks,
+    togglePreferredNetwork,
+    selectedPlugs,
+    togglePlug
+  } = usePreferenceStore();
 
   useEffect(() => {
     if (user) {
@@ -40,7 +61,7 @@ export default function AccountScreen() {
     try {
       setLoading(true);
       
-      const { data: profile } = await insforge
+      const { data: profile } = await insforge.database
         .from('profiles')
         .select('*')
         .eq('id', user!.id)
@@ -48,7 +69,7 @@ export default function AccountScreen() {
         
       if (profile) setProfileData(profile);
 
-      const { data: vData } = await insforge
+      const { data: vData } = await insforge.database
         .from('vehicles')
         .select('*')
         .eq('user_id', user!.id);
@@ -84,14 +105,71 @@ export default function AccountScreen() {
     await refreshSession();
   };
 
-  const displayName = profileData?.full_name || user?.user_metadata?.name || 'Rahul Sharma';
-  const displayEmail = user?.email || 'rahul@voltvoyage.in';
+  const handleAddVehicle = async () => {
+    if (!user) return;
+    try {
+      setIsAdding(true);
+      
+      const newVehicle = {
+        user_id: user.id,
+        make: 'Tesla',
+        model: 'Model Y Long Range',
+        battery_capacity_kwh: 75,
+        max_range_km: 531,
+        plug_type: 'CCS2',
+        color: 'Deep Blue Metallic',
+        vin: 'LRW3E7FS1MC' + Math.floor(Math.random() * 999999), 
+        odometer: '1,200 km',
+        current_soc: 80,
+      };
+
+      const { data, error } = await insforge.database
+        .from('vehicles')
+        .insert([newVehicle])
+        .select();
+
+      if (error) throw error;
+      
+      // Refresh the locally displayed list
+      await fetchUserData();
+    } catch (e) {
+      console.warn('Error adding vehicle', e);
+    } finally {
+      setIsAdding(false);
+    }
+  };
+
+  const handleConnectGoogle = async () => {
+    try {
+      const { error } = await insforge.auth.signInWithOAuth({
+        provider: 'google',
+        redirectTo: Linking.createURL('/'),
+      });
+      if (error) throw error;
+    } catch (e) {
+      console.warn('Error connecting Google account', e);
+    }
+  };
+
+  const togglePlugHandler = (plugName: string) => {
+    togglePlug(plugName);
+  };
+
+  const toggleNetworkHandler = (networkName: string) => {
+    togglePreferredNetwork(networkName);
+  };
+
+  const displayName = authProfile?.username || profileData?.username || profileData?.full_name || user?.user_metadata?.name || 'ElectroGo User';
+  const displayEmail = user?.email || 'user@electrogo.in';
+  const displayUsername = authProfile?.username || profileData?.username;
   
   const stats = [
     { label: 'Trips', value: profileData?.total_trips || '128' },
     { label: 'Reviews', value: profileData?.total_reviews || '42' },
     { label: 'Saved', value: `${profileData?.total_kwh_saved || '598'} kWh` },
   ];
+
+  const isGoogleConnected = user?.providers?.includes('google');
 
   const PREFERENCES = [
     { id: 'personal', icon: 'person' as const, label: 'Personal Information' },
@@ -151,12 +229,15 @@ export default function AccountScreen() {
             
             <View style={styles.walletCard}>
               <View style={styles.walletHeader}>
-                <Text style={styles.walletLabel}>VoltVoyage Balance</Text>
+                <Text style={styles.walletLabel}>ElectroGo Balance</Text>
                 <MaterialIcons name="account-balance-wallet" size={20} color="#A5B4FC" />
               </View>
               <Text style={styles.walletBalance}>₹{profileData?.wallet_balance || '2,500.00'}</Text>
               <Text style={styles.walletAutoReload}>Auto-reload is ON (min. ₹500)</Text>
-              <TouchableOpacity style={styles.addMoneyBtn}>
+              <TouchableOpacity 
+                style={styles.addMoneyBtn}
+                onPress={() => alert("Redirecting to Razorpay secure checkout...")}
+              >
                 <Text style={styles.addMoneyText}>+ Add Money via Razorpay</Text>
               </TouchableOpacity>
             </View>
@@ -164,7 +245,7 @@ export default function AccountScreen() {
             <View style={styles.subscriptionCard}>
               <View style={styles.subHeader}>
                 <MaterialIcons name="bolt" size={24} color="#FBBF24" />
-                <Text style={styles.subTitle}>VoltVoyage Pro Active</Text>
+                <Text style={styles.subTitle}>ElectroGo Pro Active</Text>
               </View>
               <Text style={styles.subDesc}>Renews on Oct 14, 2024 • ₹999/yr</Text>
             </View>
@@ -216,8 +297,16 @@ export default function AccountScreen() {
               { name: 'CHAdeMO', sub: 'Nissan/Mitsubishi DC Fast', selected: false, adapter: true },
               { name: 'NACS (Tesla)', sub: 'North American Standard', selected: false },
             ].map((plug, i) => (
-              <TouchableOpacity key={`dc-${i}`} style={styles.plugRow}>
-                <MaterialIcons name="ev-station" size={24} color={plug.selected ? Colors.primary : Colors.slate500} />
+              <TouchableOpacity 
+                key={`dc-${i}`} 
+                style={styles.plugRow}
+                onPress={() => togglePlugHandler(plug.name)}
+              >
+                <MaterialIcons 
+                  name="ev-station" 
+                  size={24} 
+                  color={selectedPlugs.includes(plug.name) ? Colors.primary : Colors.slate500} 
+                />
                 <View style={{ flex: 1, marginLeft: 12 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                     <Text style={styles.plugText}>{plug.name}</Text>
@@ -225,7 +314,11 @@ export default function AccountScreen() {
                   </View>
                   <Text style={styles.plugSub}>{plug.sub}</Text>
                 </View>
-                <MaterialIcons name={plug.selected ? "check-circle" : "radio-button-unchecked"} size={24} color={plug.selected ? Colors.green500 : Colors.slate600} />
+                <MaterialIcons 
+                  name={selectedPlugs.includes(plug.name) ? "check-circle" : "radio-button-unchecked"} 
+                  size={24} 
+                  color={selectedPlugs.includes(plug.name) ? Colors.green500 : Colors.slate600} 
+                />
               </TouchableOpacity>
             ))}
 
@@ -235,13 +328,25 @@ export default function AccountScreen() {
               { name: 'Type 1', sub: 'Older AC Standard', selected: false },
               { name: '15A Wall Socket', sub: 'Standard Indian Plug', selected: true },
             ].map((plug, i) => (
-              <TouchableOpacity key={`ac-${i}`} style={styles.plugRow}>
-                <MaterialIcons name="electrical-services" size={24} color={plug.selected ? Colors.primary : Colors.slate500} />
+              <TouchableOpacity 
+                key={`ac-${i}`} 
+                style={styles.plugRow}
+                onPress={() => togglePlugHandler(plug.name)}
+              >
+                <MaterialIcons 
+                  name="electrical-services" 
+                  size={24} 
+                  color={selectedPlugs.includes(plug.name) ? Colors.primary : Colors.slate500} 
+                />
                 <View style={{ flex: 1, marginLeft: 12 }}>
                   <Text style={styles.plugText}>{plug.name}</Text>
                   <Text style={styles.plugSub}>{plug.sub}</Text>
                 </View>
-                <MaterialIcons name={plug.selected ? "check-circle" : "radio-button-unchecked"} size={24} color={plug.selected ? Colors.green500 : Colors.slate600} />
+                <MaterialIcons 
+                  name={selectedPlugs.includes(plug.name) ? "check-circle" : "radio-button-unchecked"} 
+                  size={24} 
+                  color={selectedPlugs.includes(plug.name) ? Colors.green500 : Colors.slate600} 
+                />
               </TouchableOpacity>
             ))}
           </ScrollView>
@@ -252,52 +357,81 @@ export default function AccountScreen() {
           <ScrollView showsVerticalScrollIndicator={false} style={styles.modalBody}>
             <Text style={styles.modalHeading}>Charging Preferences</Text>
             
-            <Text style={styles.sectionHeaderSm}>Routing AI</Text>
             <View style={styles.toggleRow}>
               <View style={{ flex: 1, paddingRight: 20 }}>
                 <Text style={styles.toggleLabel}>Prioritize High-Speed</Text>
                 <Text style={styles.toggleDesc}>Route planner will prefer 50kW+ chargers even if slightly off-route.</Text>
               </View>
-              <Switch value={true} trackColor={{ true: Colors.primary }} />
+              <Switch 
+                value={prioritizeHighSpeed} 
+                onValueChange={setPrioritizeHighSpeed}
+                trackColor={{ true: Colors.primary }} 
+              />
             </View>
             <View style={styles.toggleRow}>
               <View style={{ flex: 1, paddingRight: 20 }}>
                 <Text style={styles.toggleLabel}>Avoid Busy Hubs</Text>
-                <Text style={styles.toggleDesc}>Skip stations where live occupancy > 80%.</Text>
+                <Text style={styles.toggleDesc}>Skip stations where live occupancy &gt; 80%.</Text>
               </View>
-              <Switch value={false} trackColor={{ true: Colors.primary }} />
+              <Switch 
+                value={avoidBusyHubs} 
+                onValueChange={setAvoidBusyHubs}
+                trackColor={{ true: Colors.primary }} 
+              />
             </View>
 
             <Text style={styles.sectionHeaderSm}>Minimum Battery Rules</Text>
             <View style={styles.sliderContainer}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 }}>
                 <Text style={styles.infoLabel}>Arrive at Station SOC</Text>
-                <Text style={styles.infoValue}>15%</Text>
+                <Text style={styles.infoValue}>{stationSocBoundary}%</Text>
               </View>
-              <View style={styles.mockSlider}>
-                <View style={[styles.mockSliderFill, { width: '15%' }]} />
-                <View style={[styles.mockSliderThumb, { left: '15%' }]} />
-              </View>
+              {/* Mock Slider - in a real app this would use @react-native-community/slider */}
+              <TouchableOpacity 
+                activeOpacity={1}
+                onPress={(evt) => {
+                  const percent = Math.round((evt.nativeEvent.locationX / 300) * 40) + 5; // Simple mock: 5-45%
+                  setStationSocBoundary(percent);
+                }}
+                style={styles.mockSlider}
+              >
+                <View style={[styles.mockSliderFill, { width: `${stationSocBoundary}%` }]} />
+                <View style={[styles.mockSliderThumb, { left: `${stationSocBoundary}%` }]} />
+              </TouchableOpacity>
             </View>
             
             <View style={styles.sliderContainer}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 }}>
                 <Text style={styles.infoLabel}>Arrive at Destination SOC</Text>
-                <Text style={styles.infoValue}>20%</Text>
+                <Text style={styles.infoValue}>{destinationSocBoundary}%</Text>
               </View>
-              <View style={styles.mockSlider}>
-                <View style={[styles.mockSliderFill, { width: '20%' }]} />
-                <View style={[styles.mockSliderThumb, { left: '20%' }]} />
-              </View>
+              <TouchableOpacity 
+                activeOpacity={1}
+                onPress={(evt) => {
+                  const percent = Math.round((evt.nativeEvent.locationX / 300) * 40) + 10; // Simple mock: 10-50%
+                  setDestinationSocBoundary(percent);
+                }}
+                style={styles.mockSlider}
+              >
+                <View style={[styles.mockSliderFill, { width: `${destinationSocBoundary}%` }]} />
+                <View style={[styles.mockSliderThumb, { left: `${destinationSocBoundary}%` }]} />
+              </TouchableOpacity>
             </View>
 
             <Text style={styles.sectionHeaderSm}>Preferred Networks</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-              {['Tata Power', 'Zeon', 'Jio-bp', 'ChargeZone', 'Statiq'].map((net, i) => (
-                <View key={i} style={[styles.networkBadge, i < 3 && styles.networkBadgeActive]}>
-                  <Text style={[styles.networkBadgeText, i < 3 && styles.networkBadgeTextActive]}>{net}</Text>
-                </View>
-              ))}
+              {['Tata Power', 'Zeon', 'Jio-bp', 'ChargeZone', 'Statiq'].map((net, i) => {
+                const isActive = preferredNetworks.includes(net);
+                return (
+                  <TouchableOpacity 
+                    key={i} 
+                    style={[styles.networkBadge, isActive && styles.networkBadgeActive]}
+                    onPress={() => toggleNetworkHandler(net)}
+                  >
+                    <Text style={[styles.networkBadgeText, isActive && styles.networkBadgeTextActive]}>{net}</Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
           </ScrollView>
         );
@@ -348,9 +482,15 @@ export default function AccountScreen() {
               </View>
             ))}
             
-            <TouchableOpacity style={styles.addVehicleBtnLg}>
-              <MaterialIcons name="add" size={24} color={Colors.white} />
-              <Text style={styles.addVehicleTextLg}>Register New Vehicle</Text>
+            <TouchableOpacity 
+              style={styles.addVehicleBtnLg}
+              disabled={isAdding}
+              onPress={handleAddVehicle}
+            >
+              <MaterialIcons name={isAdding ? "hourglass-empty" : "add"} size={24} color={Colors.white} />
+              <Text style={styles.addVehicleTextLg}>
+                {isAdding ? "Registering..." : "Register New Vehicle"}
+              </Text>
             </TouchableOpacity>
           </ScrollView>
         );
@@ -401,22 +541,42 @@ export default function AccountScreen() {
             <View style={styles.toggleRowBorder}>
               <View style={{ flex: 1, paddingRight: 20 }}>
                 <Text style={styles.toggleLabel}>Biometric Unlock FaceID</Text>
-                <Text style={styles.toggleDesc}>Require FaceID to open VoltVoyage.</Text>
+                <Text style={styles.toggleDesc}>Require FaceID to open ElectroGo.</Text>
               </View>
               <Switch value={biometrics} onValueChange={setBiometrics} trackColor={{ true: Colors.primary }} />
             </View>
 
-            <TouchableOpacity style={styles.basicActionRow}>
+            <TouchableOpacity 
+              style={styles.basicActionRow}
+              onPress={() => alert("Redirecting to secure password reset portal...")}
+            >
               <MaterialIcons name="lock-reset" size={22} color={Colors.slate400} />
               <Text style={styles.basicActionText}>Change Password</Text>
               <MaterialIcons name="chevron-right" size={22} color={Colors.slate500} />
             </TouchableOpacity>
 
-            <TouchableOpacity style={styles.basicActionRow}>
+            <TouchableOpacity 
+              style={styles.basicActionRow}
+              onPress={() => alert("Two-Factor Authentication (2FA) settings are currently managed via email verification.")}
+            >
               <MaterialIcons name="phonelink-setup" size={22} color={Colors.slate400} />
               <Text style={styles.basicActionText}>Two-Factor Authentication (2FA)</Text>
               <Text style={styles.basicActionBadgeOk}>Enabled</Text>
               <MaterialIcons name="chevron-right" size={22} color={Colors.slate500} />
+            </TouchableOpacity>
+
+            <TouchableOpacity 
+              style={styles.basicActionRow}
+              onPress={handleConnectGoogle}
+              disabled={isGoogleConnected}
+            >
+              <MaterialIcons name="account-circle" size={22} color={isGoogleConnected ? Colors.green500 : Colors.slate400} />
+              <Text style={styles.basicActionText}>Connect Google Account</Text>
+              {isGoogleConnected ? (
+                <Text style={styles.basicActionBadgeOk}>Connected</Text>
+              ) : (
+                <MaterialIcons name="chevron-right" size={22} color={Colors.slate500} />
+              )}
             </TouchableOpacity>
 
             <Text style={styles.sectionHeaderSm}>Data Control</Text>
@@ -424,10 +584,24 @@ export default function AccountScreen() {
             <TouchableOpacity style={styles.basicActionRow}>
               <MaterialIcons name="share-location" size={22} color={Colors.slate400} />
               <Text style={styles.basicActionText}>Share anonymous trip data</Text>
-              <Switch value={true} trackColor={{ true: Colors.primary }} />
+              <Switch 
+                value={shareDataEnabled} 
+                onValueChange={setShareDataEnabled}
+                trackColor={{ true: Colors.primary }} 
+              />
             </TouchableOpacity>
 
-            <TouchableOpacity style={[styles.basicActionRow, { marginTop: 40 }]}>
+            <TouchableOpacity 
+              style={[styles.basicActionRow, { marginTop: 40 }]}
+              onPress={() => {
+                const msg = Platform.OS === 'web' 
+                  ? "Are you sure you want to delete your account? This action is IRREVERSIBLE."
+                  : "Delete Account?";
+                if (confirm(msg)) {
+                  alert("Account deletion request submitted. Our team will contact you in 24-48 hours.");
+                }
+              }}
+            >
               <MaterialIcons name="delete-forever" size={22} color={Colors.red500} />
               <Text style={[styles.basicActionText, { color: Colors.red500 }]}>Delete Account</Text>
             </TouchableOpacity>
@@ -449,7 +623,10 @@ export default function AccountScreen() {
       <ScrollView showsVerticalScrollIndicator={false}>
         {/* ── Header ── */}
         <View style={styles.header}>
-          <TouchableOpacity style={styles.headerButton}>
+          <TouchableOpacity 
+            style={styles.headerButton}
+            onPress={() => setActiveModal('personal')}
+          >
             <MaterialIcons name="settings" size={22} color={Colors.slate400} />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>Profile</Text>
@@ -471,11 +648,17 @@ export default function AccountScreen() {
                   }}
                   style={styles.avatar}
                 />
-                <TouchableOpacity style={styles.editBadge}>
+                <TouchableOpacity 
+                  style={styles.editBadge}
+                  onPress={() => alert("Photo library access required to change profile picture.")}
+                >
                   <MaterialIcons name="edit" size={12} color={Colors.white} />
                 </TouchableOpacity>
               </View>
               <Text style={styles.profileName}>{displayName}</Text>
+              {displayUsername && (
+                <Text style={styles.profileUsername}>@{displayUsername}</Text>
+              )}
               <Text style={styles.profileEmail}>{displayEmail}</Text>
               <View style={styles.proBadge}>
                 <MaterialIcons name="bolt" size={12} color="#FFD700" />
@@ -521,13 +704,17 @@ export default function AccountScreen() {
             </View>
 
             {/* ── Pro Upsell Banner ── */}
-            <TouchableOpacity style={styles.proBanner} activeOpacity={0.85}>
+            <TouchableOpacity 
+              style={styles.proBanner} 
+              activeOpacity={0.85}
+              onPress={() => alert("ElectroGo Pro: Yearly subscription for ₹999. Includes live telemetry, detailed analytics, and premium offline maps.")}
+            >
               <View style={styles.proBannerLeft}>
                 <View style={styles.proBannerIconCircle}>
                   <MaterialIcons name="bolt" size={22} color="#FFD700" />
                 </View>
                 <View>
-                  <Text style={styles.proBannerTitle}>⚡ Upgrade to VoltVoyage Pro</Text>
+                  <Text style={styles.proBannerTitle}>⚡ Upgrade to ElectroGo Pro</Text>
                   <Text style={styles.proBannerSub}>Unlock live battery telemetry & offline maps</Text>
                 </View>
               </View>
@@ -605,6 +792,7 @@ const styles = StyleSheet.create({
     borderWidth: 2, borderColor: Colors.black,
   },
   profileName: { fontSize: 22, fontWeight: '800', color: Colors.white },
+  profileUsername: { fontSize: 14, fontWeight: '600', color: Colors.primary, marginTop: 2 },
   profileEmail: { fontSize: 13, fontWeight: '500', color: Colors.slate400, marginTop: 2 },
   proBadge: {
     flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(59,130,246,0.1)',

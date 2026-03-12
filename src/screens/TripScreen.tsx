@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -11,13 +11,21 @@ import {
   ActivityIndicator,
   Platform,
 } from 'react-native';
-import { MaterialIcons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import { Colors, Shadows, BorderRadius, Spacing } from '../theme';
-import { apiService, RouteResponse } from '../services/api';
+import { MaterialIcons, Ionicons, FontAwesome5 } from '@expo/vector-icons';
+import { apiService, ChargerWaypoint, RouteResponse } from '../services/api';
 
 import { useRoute, useNavigation } from '@react-navigation/native';
-import { useTripStore, TripData, TripLeg } from '../store/tripStore';
+import { useTripStore, TripLeg, TripData } from '../store/tripStore';
+import {
+  generateSmartItinerary,
+  NEXON_EV_MAX,
+  DELHI_DARBHANGA_CHARGERS,
+  VIJAYAWADA_BHOPAL_CHARGERS,
+  UserChargingPreferences
+} from '../engine/TripOrchestrationEngine';
+import { usePreferenceStore } from '../store/preferenceStore';
 
 if (Platform.OS === 'web') {
   require('mapbox-gl/dist/mapbox-gl.css');
@@ -84,7 +92,7 @@ function WebRouteMap({ routeResult }: { routeResult: RouteResponse }) {
       }
 
       // Add waypoints
-      routeResult.charger_waypoints.forEach((wp) => {
+      routeResult.charger_waypoints.forEach((wp: ChargerWaypoint) => {
         new mapboxgl.Marker({ color: '#30D158' })
           .setLngLat([wp.charger.lng, wp.charger.lat])
           .addTo(map);
@@ -187,6 +195,34 @@ function distributeMinutes(totalMinutes: number, weights: number[]) {
   return allocations;
 }
 
+const ALL_CHARGERS_BROWSER = [...DELHI_DARBHANGA_CHARGERS, ...VIJAYAWADA_BHOPAL_CHARGERS];
+
+function buildChargerWaypoints(legs: TripLeg[]): ChargerWaypoint[] {
+  return legs
+    .filter(l => l.type === 'charging' || l.type === 'meal')
+    .map(l => {
+      const chargerInfo = ALL_CHARGERS_BROWSER.find(c => c.name === l.stationName);
+      return {
+        charger: {
+          id: l.id,
+          name: l.stationName || 'Charger',
+          lat: chargerInfo?.lat || 0,
+          lng: chargerInfo?.lng || 0,
+          kw_power: l.chargerSpeedKw || 50,
+          connector_type: 'CCS2',
+          available_stalls: 2,
+          total_stalls: 4,
+          rating: l.stationRating || 4.5,
+          price_per_kwh: 15,
+          status: 'available' as const
+        },
+        arrival_soc: l.batteryStart || 0,
+        charge_to_soc: l.batteryEnd || 0,
+        charge_time_minutes: l.durationMins || 30
+      };
+    });
+}
+
 function buildTripFromRoute(params: {
   origin: string;
   destination: string;
@@ -287,6 +323,7 @@ function buildTripFromRoute(params: {
 
 export default function TripScreen({ navigation: navProp }: any) {
   const navigation = useNavigation<any>();
+  const preferences = usePreferenceStore();
   const [origin, setOrigin] = useState('My Location');
   const [destination, setDestination] = useState('Agra');
   const [batteryPct, setBatteryPct] = useState(85);
@@ -295,6 +332,9 @@ export default function TripScreen({ navigation: navProp }: any) {
   const [loading, setLoading] = useState(false);
   const [showAlert, setShowAlert] = useState(false);
   const [liveLocation, setLiveLocation] = useState<{lat: number, lng: number} | null>(null);
+  const [engineLog, setEngineLog] = useState<string[]>([]);
+  const [ecoPoints, setEcoPoints] = useState(0);
+  const scrollViewRef = useRef<ScrollView>(null);
 
   const route = useRoute<any>();
   const { activeTrip, setActiveTrip, clearTrip } = useTripStore();
@@ -315,8 +355,51 @@ export default function TripScreen({ navigation: navProp }: any) {
     }
   }, [route.params?.destination]);
 
+  // Fallback coordinates for common Indian cities
+  const CITY_COORDS: Record<string, { lat: number; lng: number }> = {
+    'my location': { lat: 28.6139, lng: 77.2090 }, // Default to Delhi
+    'delhi': { lat: 28.6139, lng: 77.2090 },
+    'new delhi': { lat: 28.6139, lng: 77.2090 },
+    'darbhanga': { lat: 26.1542, lng: 85.8918 },
+    'darbaunga': { lat: 26.1542, lng: 85.8918 },
+    'darbanga': { lat: 26.1542, lng: 85.8918 },
+    'agra': { lat: 27.1767, lng: 78.0081 },
+    'lucknow': { lat: 26.8467, lng: 80.9462 },
+    'kanpur': { lat: 26.4499, lng: 80.3319 },
+    'varanasi': { lat: 25.3176, lng: 82.9739 },
+    'gorakhpur': { lat: 26.7606, lng: 83.3732 },
+    'patna': { lat: 25.6093, lng: 85.1376 },
+    'jaipur': { lat: 26.9124, lng: 75.7873 },
+    'mumbai': { lat: 19.0760, lng: 72.8777 },
+    'bengaluru': { lat: 12.9716, lng: 77.5946 },
+    'hyderabad': { lat: 17.3850, lng: 78.4867 },
+    'chennai': { lat: 13.0827, lng: 80.2707 },
+    'kolkata': { lat: 22.5726, lng: 88.3639 },
+    'pune': { lat: 18.5204, lng: 73.8567 },
+    'ahmedabad': { lat: 23.0225, lng: 72.5714 },
+    'noida': { lat: 28.5355, lng: 77.3910 },
+    'gurugram': { lat: 28.4595, lng: 77.0266 },
+    'chandigarh': { lat: 30.7333, lng: 76.7794 },
+    'mathura': { lat: 27.4924, lng: 77.6737 },
+    'ayodhya': { lat: 26.7922, lng: 82.1998 },
+    'motihari': { lat: 26.6488, lng: 84.9158 },
+    'vijayawada': { lat: 16.5062, lng: 80.6480 },
+    'bhopal': { lat: 23.2599, lng: 77.4126 },
+    'nagpur': { lat: 21.1458, lng: 79.0882 },
+    'guntur': { lat: 16.3067, lng: 80.4365 },
+    'betul': { lat: 21.9100, lng: 77.9000 },
+    'hoshangabad': { lat: 22.7467, lng: 77.7332 },
+    'indore': { lat: 22.7196, lng: 75.8577 },
+    'muzaffarpur': { lat: 26.1209, lng: 85.3647 },
+    'samastipur': { lat: 25.8631, lng: 85.7831 },
+  };
+
   const geocodeLabel = async (label: string) => {
     if (label.toLowerCase() === 'my location') return liveLocation;
+    
+    // Check fallback first
+    const fallback = CITY_COORDS[label.trim().toLowerCase()];
+    
     try {
       const res = await fetch(`https://api.olamaps.io/places/v1/autocomplete?input=${encodeURIComponent(label)}&api_key=${OLA_KEY}`);
       const json = await res.json();
@@ -327,64 +410,102 @@ export default function TripScreen({ navigation: navProp }: any) {
     } catch (e) {
       console.warn('Geocoding failed for', label);
     }
-    return null;
+    
+    // Return fallback coords if API failed
+    return fallback || null;
   };
 
-  const planTrip = async () => {
-    if (!origin.trim() || !destination.trim()) {
-      Alert.alert('Missing Input', 'Please enter both origin and destination.');
-      return;
-    }
-
-    if (origin.trim().toLowerCase() === 'my location' && !liveLocation) {
-      Alert.alert(
-        'Location unavailable',
-        'Allow location access or type your starting city instead of "My Location".'
-      );
-      return;
-    }
-
-    setLoading(true);
-    setShowAlert(false);
-    setRouteResult(null);
-    clearTrip();
-    const originCoords = await geocodeLabel(origin);
-    const destCoords = await geocodeLabel(destination);
-
-    if (!originCoords || !destCoords) {
-      setLoading(false);
-      Alert.alert(
-        'Location not found',
-        'Could not find coordinates for one of the locations. Please try a different spelling.'
-      );
-      return;
-    }
+  const planTrip = () => {
+    if (!origin.trim() || !destination.trim()) return;
 
     try {
-      const result = await apiService.planRoute({
-        origin: originCoords,
-        destination: destCoords,
-        battery_pct: batteryPct,
-        vehicle_range_km: vehicleRange,
-      });
-      setRouteResult(result);
-      setActiveTrip(
-        buildTripFromRoute({
-          origin,
-          destination,
-          batteryPct,
-          vehicleRange,
-          routeResult: result,
-        })
-      );
+      console.log('[planTrip] Starting...', { origin, destination, batteryPct });
 
-      if (result.needs_charging && result.charger_waypoints.length > 0) {
-        setShowAlert(true);
-        setTimeout(() => setShowAlert(false), 5000);
+      setLoading(true);
+      setShowAlert(false);
+      setRouteResult(null);
+      clearTrip();
+      setEngineLog([]);
+      setEcoPoints(0);
+
+      // ── Step 1: Get coords from local city database ──
+      const originKey = origin.trim().toLowerCase();
+      const destKey = destination.trim().toLowerCase();
+      const originCoords = CITY_COORDS[originKey];
+      const destCoords = CITY_COORDS[destKey];
+
+      console.log('[planTrip] Coords lookup:', { originKey, destKey, originCoords, destCoords });
+
+      if (!originCoords || !destCoords) {
+        setLoading(false);
+        console.error('[planTrip] City not found!', { originKey, destKey, availableCities: Object.keys(CITY_COORDS) });
+        return;
       }
+
+      // ── Step 2: Haversine distance ──
+      const R = 6371;
+      const dLat = ((destCoords.lat - originCoords.lat) * Math.PI) / 180;
+      const dLng = ((destCoords.lng - originCoords.lng) * Math.PI) / 180;
+      const a = Math.sin(dLat / 2) ** 2 +
+        Math.cos((originCoords.lat * Math.PI) / 180) *
+        Math.cos((destCoords.lat * Math.PI) / 180) *
+        Math.sin(dLng / 2) ** 2;
+      const straightLine = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      const totalDistanceKm = Math.round(straightLine * 1.35);
+
+      console.log('[planTrip] Distance:', totalDistanceKm, 'km');
+
+      // ── Step 3: Run Orchestration Engine ──
+      const departure = new Date();
+      departure.setHours(6, 0, 0, 0);
+
+      const smartTrip = generateSmartItinerary({
+        origin: origin.trim(),
+        destination: destination.trim(),
+        totalDistanceKm,
+        vehicle: { ...NEXON_EV_MAX, startingSoc: batteryPct },
+        departureTime: departure,
+        preferences: preferences as any as UserChargingPreferences
+      });
+
+      console.log('[planTrip] Engine result:', smartTrip.legs.length, 'legs,', smartTrip.ecoPoints, 'eco pts');
+
+      setEngineLog(smartTrip.engineLog);
+      setEcoPoints(smartTrip.ecoPoints);
+      setActiveTrip(smartTrip);
+
+      // ── Step 4: Build RouteResponse for UI ──
+      const totalDurationMins = smartTrip.legs    .reduce((sum: number, l: any) => sum + l.durationMins, 0);
+      const lastLeg = smartTrip.legs[smartTrip.legs.length - 1];
+      const arrivalSoc = lastLeg?.batteryEnd ?? batteryPct;
+
+      setRouteResult({
+        total_distance_km: totalDistanceKm,
+        total_duration_minutes: totalDurationMins,
+        needs_charging: smartTrip.legs.some(l => l.type === 'charging' || l.type === 'meal'),
+        charger_waypoints: buildChargerWaypoints(smartTrip.legs),
+        polyline: '',
+        route_segments: [{
+          from: originCoords,
+          to: destCoords,
+          distance_km: totalDistanceKm,
+          battery_drain_pct: batteryPct - arrivalSoc,
+        }],
+        estimated_arrival_soc: Math.max(0, Math.round(arrivalSoc)),
+      });
+
+      console.log('[planTrip] ✅ Route set! Showing alert...');
+
+      setShowAlert(true);
+      setTimeout(() => setShowAlert(false), 6000);
+      setLoading(false);
+
+      // Auto-scroll to results after a brief delay for rendering
+      setTimeout(() => {
+        scrollViewRef.current?.scrollTo({ y: 600, animated: true });
+      }, 300);
     } catch (err) {
-      Alert.alert('Error', 'Failed to plan route');
-    } finally {
+      console.error('[planTrip] ❌ CRASH:', err);
       setLoading(false);
     }
   };
@@ -408,12 +529,81 @@ export default function TripScreen({ navigation: navProp }: any) {
   // Saved routes / demo access cards
   const savedRoutes = [
     {
-      id: 'demo-trip',
-      title: 'Amaravati → Hyderabad',
-      subtitle: '275 km • NH65 • ~4h drive',
-      icon: 'explore' as const,
-      color: Colors.primary,
-      onPress: () => navigation.navigate('ActiveTrip'),
+      id: 'delhi-darbhanga',
+      title: 'Delhi → Darbhanga',
+      subtitle: '1,050 km • 5 Stops • Full Charge',
+      icon: 'rocket-launch' as const,
+      color: '#f43f5e',
+      onPress: () => {
+        setOrigin('Delhi');
+        setDestination('Darbhanga');
+        setBatteryPct(100);
+        setVehicleRange(300);
+        // Auto-trigger after state update
+        setTimeout(() => {
+          const departure = new Date();
+          departure.setHours(6, 0, 0, 0);
+          const smartTrip = generateSmartItinerary({
+            origin: 'Delhi', destination: 'Darbhanga', totalDistanceKm: 1050,
+            vehicle: NEXON_EV_MAX, departureTime: departure,
+            chargers: DELHI_DARBHANGA_CHARGERS,
+            preferences: preferences as any as UserChargingPreferences
+          });
+          setEngineLog(smartTrip.engineLog);
+          setEcoPoints(smartTrip.ecoPoints);
+          setActiveTrip(smartTrip);
+          setRouteResult({
+            total_distance_km: 1050,
+            total_duration_minutes: smartTrip.legs.reduce((s, l) => s + l.durationMins, 0),
+            needs_charging: true,
+            charger_waypoints: buildChargerWaypoints(smartTrip.legs),
+            polyline: '',
+            route_segments: [{ from: { lat: 28.6139, lng: 77.209 }, to: { lat: 26.1542, lng: 85.8918 }, distance_km: 1050, battery_drain_pct: 100 }],
+            estimated_arrival_soc: smartTrip.legs[smartTrip.legs.length - 1]?.batteryEnd ?? 0,
+          });
+          setShowAlert(true);
+          setTimeout(() => setShowAlert(false), 6000);
+          scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+        }, 100);
+      },
+    },
+    {
+      id: 'vijayawada-bhopal',
+      title: 'Vijayawada → Bhopal',
+      subtitle: '1,000 km • NH44 • Smart Itinerary',
+      icon: 'flight-takeoff' as const,
+      color: '#8b5cf6',
+      onPress: () => {
+        setOrigin('Vijayawada');
+        setDestination('Bhopal');
+        setBatteryPct(100);
+        setVehicleRange(300);
+        setTimeout(() => {
+          const departure = new Date();
+          departure.setHours(6, 0, 0, 0);
+          const smartTrip = generateSmartItinerary({
+            origin: 'Vijayawada', destination: 'Bhopal', totalDistanceKm: 1000,
+            vehicle: NEXON_EV_MAX, departureTime: departure,
+            chargers: VIJAYAWADA_BHOPAL_CHARGERS,
+            preferences: preferences as any as UserChargingPreferences
+          });
+          setEngineLog(smartTrip.engineLog);
+          setEcoPoints(smartTrip.ecoPoints);
+          setActiveTrip(smartTrip);
+          setRouteResult({
+            total_distance_km: 1000,
+            total_duration_minutes: smartTrip.legs.reduce((s, l) => s + l.durationMins, 0),
+            needs_charging: true,
+            charger_waypoints: buildChargerWaypoints(smartTrip.legs),
+            polyline: '',
+            route_segments: [{ from: { lat: 16.5062, lng: 80.648 }, to: { lat: 23.2599, lng: 77.4126 }, distance_km: 1000, battery_drain_pct: 100 }],
+            estimated_arrival_soc: smartTrip.legs[smartTrip.legs.length - 1]?.batteryEnd ?? 0,
+          });
+          setShowAlert(true);
+          setTimeout(() => setShowAlert(false), 6000);
+          scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+        }, 100);
+      },
     },
     {
       id: 'charge-session',
@@ -447,11 +637,47 @@ export default function TripScreen({ navigation: navProp }: any) {
 
       {/* ── Scrollable Content ── */}
       <ScrollView
+        ref={scrollViewRef}
         style={StyleSheet.absoluteFillObject}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* ── Hero Trip Planner Card ── */}
+        {/* ── When results are showing: compact route header + New Trip button ── */}
+        {routeResult && (
+          <View style={styles.heroCard}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: Colors.slate400, fontSize: 11, letterSpacing: 1, fontWeight: '600' }}>ROUTE</Text>
+                <Text style={{ color: Colors.white, fontSize: 18, fontWeight: '700', marginTop: 2 }}>
+                  {origin} → {destination}
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={{
+                  backgroundColor: 'rgba(255,255,255,0.08)',
+                  paddingHorizontal: 14,
+                  paddingVertical: 8,
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: 'rgba(255,255,255,0.12)',
+                }}
+                onPress={() => {
+                  setRouteResult(null);
+                  clearTrip();
+                  setEngineLog([]);
+                  setEcoPoints(0);
+                  setShowAlert(false);
+                }}
+              >
+                <Text style={{ color: Colors.primary, fontSize: 13, fontWeight: '700' }}>✕ New Trip</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        {/* ── Hero Trip Planner Card (hidden when results show) ── */}
+        {!routeResult && (
+          <>
         <View style={styles.heroCard}>
           <View style={styles.heroHeader}>
             <MaterialIcons name="route" size={22} color={Colors.primary} />
@@ -576,6 +802,8 @@ export default function TripScreen({ navigation: navProp }: any) {
             </TouchableOpacity>
           ))}
         </View>
+          </>
+        )}
 
         {/* ── Route Result (when computed) ── */}
         {routeResult && (
@@ -656,6 +884,14 @@ export default function TripScreen({ navigation: navProp }: any) {
               </View>
             )}
 
+            {/* ── Eco Points Badge (if earned) ── */}
+            {ecoPoints > 0 && (
+              <View style={styles.ecoBadge}>
+                <MaterialIcons name="eco" size={18} color={Colors.green500} />
+                <Text style={styles.ecoBadgeText}>+{ecoPoints} Eco Points Earned 🏆</Text>
+              </View>
+            )}
+
             {/* Smart Itinerary Timeline */}
             {activeTrip && (
               <View style={styles.timelineContainer}>
@@ -678,14 +914,40 @@ export default function TripScreen({ navigation: navProp }: any) {
                           </View>
                         </View>
                         
-                        <View style={[styles.legCard, isChargeOrMeal && styles.legCardHighlighted]}>
+                        <TouchableOpacity 
+                          style={[styles.legCard, isChargeOrMeal && styles.legCardHighlighted]}
+                          onPress={() => {
+                            if (leg.type === 'charging') {
+                              navigation.navigate('ChargingSession');
+                            } else if (leg.type === 'drive') {
+                              alert(`Starting navigation for this leg: ${leg.title}`);
+                            } else if (leg.type === 'meal') {
+                              alert(`Enjoy your stop at ${leg.stationName || 'the rest stop'}!`);
+                            }
+                          }}
+                        >
                           <View style={styles.legHeaderRow}>
                             <MaterialIcons 
-                              name={leg.type === 'drive' ? 'directions-car' : leg.type === 'charging' ? 'bolt' : 'restaurant'} 
+                              name={
+                                leg.type === 'drive' 
+                                  ? (leg.title?.includes('Eco') ? 'eco' : 'directions-car')
+                                  : leg.type === 'meal' 
+                                    ? (leg.title?.includes('Breakfast') ? 'free-breakfast' 
+                                      : leg.title?.includes('Lunch') ? 'restaurant' 
+                                      : leg.title?.includes('Dinner') ? 'dinner-dining'
+                                      : leg.title?.includes('Chai') ? 'local-cafe'
+                                      : leg.title?.includes('Quick') ? 'ev-station'
+                                      : 'restaurant')
+                                    : 'ev-station'
+                              } 
                               size={20} 
-                              color={isChargeOrMeal ? Colors.primary : Colors.slate600} 
+                              color={isChargeOrMeal ? Colors.primary : leg.title?.includes('Eco') ? Colors.green500 : Colors.slate600} 
                             />
-                            <Text style={[styles.legTitle, isChargeOrMeal && { color: Colors.primary }]}>{leg.title}</Text>
+                            <Text style={[
+                              styles.legTitle, 
+                              isChargeOrMeal && { color: Colors.primary },
+                              leg.title?.includes('Eco') && { color: Colors.green500 },
+                            ]}>{leg.title}</Text>
                           </View>
                           <Text style={styles.legDesc}>{leg.description}</Text>
                           
@@ -724,7 +986,7 @@ export default function TripScreen({ navigation: navProp }: any) {
                               )}
                             </View>
                           )}
-                        </View>
+                        </TouchableOpacity>
                       </View>
                     </View>
                   );
@@ -736,19 +998,18 @@ export default function TripScreen({ navigation: navProp }: any) {
         <View style={{ height: 120 }} />
       </ScrollView>
 
-      {/* Charging Alert Overlay */}
-      {showAlert && routeResult?.needs_charging && (
+      {/* Smart Route Planned Notification */}
+      {showAlert && routeResult?.needs_charging && activeTrip && (
         <View style={styles.alertOverlay}>
-          <View style={styles.alertCard}>
-            <View style={styles.alertIcon}>
-              <MaterialIcons name="warning" size={28} color={Colors.white} />
+          <View style={[styles.alertCard, { borderColor: 'rgba(48,209,88,0.3)' }]}>
+            <View style={[styles.alertIcon, { backgroundColor: Colors.green500 }]}>
+              <MaterialIcons name="check-circle" size={28} color={Colors.white} />
             </View>
             <View style={styles.alertContent}>
-              <Text style={styles.alertTitle}>Battery Alert - Rerouting</Text>
+              <Text style={styles.alertTitle}>🧠 Smart Route Planned!</Text>
               <Text style={styles.alertText}>
-                Battery will hit 30% threshold. Rerouting to{' '}
-                {routeResult.charger_waypoints[0]?.charger.name}.{' '}
-                +{routeResult.charger_waypoints[0]?.charge_time_minutes} mins added.
+                {activeTrip.legs.filter(l => l.type !== 'drive').length} intelligent stops synced with meals & charging.
+                {ecoPoints > 0 ? ` +${ecoPoints} eco points on this trip!` : ''}
               </Text>
             </View>
             <TouchableOpacity onPress={() => setShowAlert(false)}>
@@ -1286,5 +1547,50 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: 'rgba(255,255,255,0.9)',
     marginTop: 2,
+  },
+
+  // ── Engine Intelligence Log ──
+  engineLogCard: {
+    marginTop: Spacing.lg,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    borderRadius: 16,
+    padding: Spacing.lg,
+    borderWidth: 1,
+    borderColor: 'rgba(48,209,88,0.2)',
+  },
+  engineLogHeader: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 8,
+    marginBottom: Spacing.md,
+  },
+  engineLogTitle: {
+    fontSize: 14,
+    fontWeight: '700' as const,
+    color: Colors.green500,
+  },
+  engineLogLine: {
+    fontSize: 11,
+    fontFamily: Platform.OS === 'web' ? 'monospace' : 'Courier',
+    color: Colors.slate400,
+    lineHeight: 18,
+    marginBottom: 2,
+  },
+  ecoBadge: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 8,
+    marginTop: Spacing.md,
+    backgroundColor: 'rgba(48,209,88,0.12)',
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(48,209,88,0.25)',
+  },
+  ecoBadgeText: {
+    fontSize: 13,
+    fontWeight: '700' as const,
+    color: Colors.green500,
   },
 });

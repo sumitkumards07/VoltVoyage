@@ -11,6 +11,7 @@ import {
   TextInput,
   Animated,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Colors, Shadows, BorderRadius, Spacing } from '../theme';
 import { apiService, TelemetryData } from '../services/api';
@@ -90,7 +91,7 @@ export default function HomeScreen({ navigation }: any) {
   const [searchText, setSearchText] = useState('');
 
   useEffect(() => {
-    apiService.getTelemetry().then(setTelemetry);
+    apiService.getTelemetry().then(setTelemetry).catch(() => {});
 
     (async () => {
       let { status } = await Location.requestForegroundPermissionsAsync();
@@ -135,10 +136,14 @@ export default function HomeScreen({ navigation }: any) {
   const userName = user?.user_metadata?.name || 'Rahul';
 
   return (
-    <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
-      {/* Header — Vehicle Status */}
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      <ScrollView showsVerticalScrollIndicator={false}>
+        {/* Header — Vehicle Status */}
+        <View style={styles.header}>
+        <TouchableOpacity 
+          style={styles.headerLeft} 
+          onPress={() => navigation.navigate('Account')}
+        >
           <Image
             source={{
               uri: user?.user_metadata?.avatar_url || 'https://www.gravatar.com/avatar/00000000000000000000000000000000?d=mp&f=y',
@@ -149,8 +154,11 @@ export default function HomeScreen({ navigation }: any) {
             <Text style={styles.welcomeText}>Welcome back, {userName}</Text>
             <Text style={styles.userName}>Nexon EV Max • <Text style={{ color: Colors.green500 }}>Online</Text></Text>
           </View>
-        </View>
-        <TouchableOpacity style={styles.notifButton}>
+        </TouchableOpacity>
+        <TouchableOpacity 
+          style={styles.notifButton}
+          onPress={() => alert('No new notifications')}
+        >
           <MaterialIcons name="notifications" size={24} color={Colors.primary} />
         </TouchableOpacity>
       </View>
@@ -221,7 +229,10 @@ export default function HomeScreen({ navigation }: any) {
         {/* Quick Stats Grid — Metric Units + Semantic Colors */}
         <View style={styles.statsGrid}>
           {/* Efficiency: lower Wh/km = better → down trend = GREEN */}
-          <View style={styles.statCard}>
+          <TouchableOpacity 
+            style={styles.statCard}
+            onPress={() => navigation.navigate('Community', { tab: 'My Efficiency' })}
+          >
             <Text style={styles.statLabel}>EFFICIENCY</Text>
             <View style={styles.statValueRow}>
               <Text style={styles.statValue}>{telemetry.efficiency_wh_per_km}</Text>
@@ -231,9 +242,12 @@ export default function HomeScreen({ navigation }: any) {
               <MaterialIcons name="trending-down" size={12} color={Colors.green500} />
               <Text style={[styles.trendText, { color: Colors.green500 }]}> 5%</Text>
             </View>
-          </View>
+          </TouchableOpacity>
           {/* Last Trip: neutral metric */}
-          <View style={styles.statCard}>
+          <TouchableOpacity 
+            style={styles.statCard}
+            onPress={() => navigation.navigate('Trip')}
+          >
             <Text style={styles.statLabel}>LAST TRIP</Text>
             <View style={styles.statValueRow}>
               <Text style={styles.statValue}>19.8</Text>
@@ -243,9 +257,12 @@ export default function HomeScreen({ navigation }: any) {
               <MaterialIcons name="trending-up" size={12} color={Colors.primary} />
               <Text style={[styles.trendText, { color: Colors.primary }]}> 8%</Text>
             </View>
-          </View>
+          </TouchableOpacity>
           {/* CO₂ Saved: more = better → up trend = GREEN */}
-          <View style={styles.statCard}>
+          <TouchableOpacity 
+            style={styles.statCard}
+            onPress={() => navigation.navigate('Community', { tab: 'My Efficiency' })}
+          >
             <Text style={styles.statLabel}>CO₂ SAVED</Text>
             <View style={styles.statValueRow}>
               <Text style={styles.statValue}>4.2</Text>
@@ -255,7 +272,7 @@ export default function HomeScreen({ navigation }: any) {
               <MaterialIcons name="trending-up" size={12} color={Colors.green500} />
               <Text style={[styles.trendText, { color: Colors.green500 }]}> 10%</Text>
             </View>
-          </View>
+          </TouchableOpacity>
         </View>
 
         {/* ── Active Station Map (ABOVE analytics — navigation first) */}
@@ -279,7 +296,7 @@ export default function HomeScreen({ navigation }: any) {
             <WebMapView style={styles.mapImage} />
           ) : (
             Mapbox && (
-              <Mapbox.MapView style={styles.mapImage} styleURL={Mapbox.StyleURL.Street}>
+              <Mapbox.MapView style={styles.mapImage} styleURL={Mapbox.StyleURL.Street} scrollEnabled={false} zoomEnabled={false}>
                 <Mapbox.Camera
                   zoomLevel={13}
                   centerCoordinate={userLocation}
@@ -343,14 +360,15 @@ export default function HomeScreen({ navigation }: any) {
 
         <View style={{ height: 100 }} />
       </View>
-    </ScrollView>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.slate50, // More Apple-like soft background
+    backgroundColor: Colors.black, // Cyber-Eco Dark Background
   },
   header: {
     flexDirection: 'row',
@@ -383,7 +401,7 @@ const styles = StyleSheet.create({
   userName: {
     fontSize: 18,
     fontWeight: '700',
-    color: Colors.slate900,
+    color: Colors.white,
   },
   notifButton: {
     width: 40,
@@ -433,7 +451,7 @@ const styles = StyleSheet.create({
   },
   batteryLabel: {
     fontSize: 14,
-    color: Colors.slate500,
+    color: Colors.slate400,
     fontWeight: '500',
   },
   batteryRow: {
@@ -443,7 +461,7 @@ const styles = StyleSheet.create({
   batteryPercent: {
     fontSize: 30,
     fontWeight: '700',
-    color: Colors.slate900,
+    color: Colors.white,
   },
   batteryUnit: {
     fontSize: 14,
@@ -456,7 +474,7 @@ const styles = StyleSheet.create({
   },
   progressTrack: {
     height: 16,
-    backgroundColor: Colors.slate100,
+    backgroundColor: '#1F2937',
     borderRadius: 8,
     overflow: 'hidden',
     marginBottom: Spacing.xxl,
@@ -480,7 +498,7 @@ const styles = StyleSheet.create({
   rangeValue: {
     fontSize: 16,
     fontWeight: '700',
-    color: Colors.slate900,
+    color: Colors.white,
   },
   chargeButton: {
     flexDirection: 'row',
@@ -522,7 +540,7 @@ const styles = StyleSheet.create({
   statValue: {
     fontSize: 18,
     fontWeight: '700',
-    color: Colors.slate900,
+    color: Colors.white,
   },
   statUnit: {
     fontSize: 9,
@@ -553,7 +571,7 @@ const styles = StyleSheet.create({
   analyticsTitle: {
     fontSize: 16,
     fontWeight: '700',
-    color: Colors.slate900,
+    color: Colors.white,
   },
   periodBadge: {
     backgroundColor: Colors.backgroundLight,
@@ -605,7 +623,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 16,
     fontWeight: '700',
-    color: Colors.slate900,
+    color: Colors.white,
   },
   expandLink: {
     fontSize: 11,

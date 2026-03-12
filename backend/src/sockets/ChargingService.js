@@ -1,7 +1,7 @@
 import { WebSocketServer } from 'ws';
 
 /**
- * VoltVoyage charging simulation service using WebSockets.
+ * ElectroGo charging simulation service using WebSockets.
  * Mocks an OCPP 1.6J or similar hardware connection.
  */
 

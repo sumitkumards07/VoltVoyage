@@ -5,8 +5,8 @@
 // When it receives RemoteStartTransaction, it streams
 // MeterValues every 2 seconds just like a real charger.
 //
-// Run:  node ocppServer.js
-// Then: connect via ws://localhost:3002
+// Run:  node ocppServer.cjs
+// Then: connect via your hosted WebSocket URL on port 3002
 // ═══════════════════════════════════════════════════════════
 
 const express = require('express');
@@ -233,11 +233,10 @@ function stopTransaction(ws) {
         currency: 'INR',
         payment_status: 'Paid',
       },
-      charger: {
-        model: 'VoltVoyage Turbo 50kW',
-        connector: 'CCS2',
-        location: 'Ather Grid Fast Charge - Kurnool Bypass',
-      },
+      chargerVendor: 'ElectroGo',
+      chargerModel: 'ElectroGo Turbo 50kW',
+      chargePointSerialNumber: 'TSLA-SC-9002',
+      location: 'Ather Grid Fast Charge - Kurnool Bypass',
     },
   };
 
@@ -252,8 +251,8 @@ function stopTransaction(ws) {
 server.listen(PORT, () => {
   console.log(`\n═══════════════════════════════════════════`);
   console.log(`⚡ OCPP 1.6J Charging Station Simulator`);
-  console.log(`   HTTP:      http://localhost:${PORT}`);
-  console.log(`   WebSocket: ws://localhost:${PORT}`);
-  console.log(`   Health:    http://localhost:${PORT}/health`);
+  console.log(`   HTTP:      port ${PORT}`);
+  console.log(`   WebSocket: port ${PORT}`);
+  console.log(`   Health:    /health`);
   console.log(`═══════════════════════════════════════════\n`);
 });
